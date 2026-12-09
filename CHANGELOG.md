@@ -1,3 +1,8 @@
+# imagemap 1.15.1 (released 2026-12-09)
+- Skip JSMO injection when no ajax token is available, e.g., on the two-factor login page (@pbchase, #101)
+- Skip image map render when the label cell or image is missing, e.g., on the survey completion page (@pbchase, #102)
+- Fix broken DOI badge in README (@pbchase)
+
 # imagemap 1.15.0 (released 2026-11-20)
 - Add pain intensity body maps: female and male, front and back (@fayeholt, @pbchase, #95)
 - Add optional click-and-drag selection via the `draggable` map setting (@fayeholt, @pbchase, #95)
