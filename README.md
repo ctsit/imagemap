@@ -1,7 +1,7 @@
 # REDCap module: Image Map
 
 
-[![DOI](https://zenodo.org/badge/115049747.svg)](https://zenodo.org/badge/latestdoi/115049747)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.3565936.svg)](https://doi.org/10.5281/zenodo.3565936)
 
 This REDCap module replaces an input, radio, or checkbox field with an image that users can interact with to select one or more options. Specific applications include a body map (with over 70 body regions), a smile scale from 1-7 with facial expressions, three representations of teeth and teeth surfaces, among others. See below for a complete list of current imagemaps. The module is tied to questions via the `@IMAGEMAP` action tag and the name of one of the pre-defined image maps.  e.g. `@IMAGEMAP=CHOIRBODYMAP_FEMALE`.
 
