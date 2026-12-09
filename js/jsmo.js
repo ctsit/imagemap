@@ -214,7 +214,7 @@
             const img = $('#' + id, label).mapster({
                 fillColor: fillColor,
                 mapKey: 'data-key',
-                fillOpacity: 0.4,
+                fillOpacity: 0.8,
                 isSelectable: selectable,
                 singleSelect: singleSelect,
                 render_highlight: {
@@ -1344,7 +1344,7 @@
                 })
                     .css({
                         'margin-right': '4px',
-                        'background-color': '#' + module.getPaintColor(intensity)
+                        'background-color': '#' + module.getPaintColor(intensity) + 'CC' // CC sets opacity to 80%
                     })
                     .on('click', function () {
                         $(image).data('paintIntensity', intensity);
