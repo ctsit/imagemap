@@ -395,6 +395,7 @@
 
         // True if a scale value is chosen; otherwise show the inline prompt
         requireIntensity: function (image) {
+            if ($(image).data('paintErasing')) return true;
             if (module.isValidIntensity($(image).data('paintIntensity'))) {
                 return true;
             }
@@ -592,7 +593,9 @@
             const paintValues = $(image).data('paintValues');
             const isSelected = $(image).mapster('get', key);
 
-            if (isSelected && paintValues[key] === intensity) {
+            if ($(image).data('paintErasing')) {
+                module.paintAreas(image, {}, [key]);
+            } else if (isSelected && paintValues[key] === intensity) {
                 // Clicking a region with its own value erases it
                 $(image).mapster('set', false, key);
                 delete paintValues[key];
@@ -1029,7 +1032,16 @@
                     gesture = {mode: gesture.mode === 'blocked' ? 'blocked' : 'navigate', previous: geometry()};
                 } else gesture = null;
             }
-            const handlers = {pointerdown: down, pointermove: move, pointerup: end, pointercancel: end, lostpointercapture: end, click: block};
+            // Keep the missing-number reminder available for desktop clicks too.
+            function click(event) {
+                block(event);
+                if (setting.selectable && hitTester.keyAt(event) &&
+                    !$(image).data('paintErasing') &&
+                    !module.isValidIntensity($(image).data('paintIntensity'))) {
+                    module.requireIntensity(image);
+                }
+            }
+            const handlers = {pointerdown: down, pointermove: move, pointerup: end, pointercancel: end, lostpointercapture: end, click: click};
             Object.entries(handlers).forEach(([name, handler]) => layer.addEventListener(name, handler, {passive: false}));
             return function (destroy) {
                 paint.finish(false);
@@ -1045,8 +1057,13 @@
             let start = null, last = null, snapshot = null, painted = false;
             function brush(key) {
                 const values = {};
-                module.getPaintKeys(key, hitTester).forEach(function (cell) { values[cell] = $(image).data('paintIntensity'); });
-                module.paintAreas(image, values);
+                const cells = module.getPaintKeys(key, hitTester);
+                if ($(image).data('paintErasing')) {
+                    module.paintAreas(image, {}, cells);
+                } else {
+                    cells.forEach(function (cell) { values[cell] = $(image).data('paintIntensity'); });
+                    module.paintAreas(image, values);
+                }
                 painted = true;
             }
             return {
@@ -1099,11 +1116,15 @@
 
                 const values = {};
 
-                module.getPaintKeys(anchorKey, hitTester).forEach(function (paintKey) {
-                    values[paintKey] = intensity;
-                });
-
-                module.paintAreas(image, values);
+                const cells = module.getPaintKeys(anchorKey, hitTester);
+                if ($(image).data('paintErasing')) {
+                    module.paintAreas(image, {}, cells);
+                } else {
+                    cells.forEach(function (paintKey) {
+                        values[paintKey] = intensity;
+                    });
+                    module.paintAreas(image, values);
+                }
 
                 painted = true;
             }
@@ -1296,6 +1317,7 @@
 
             // Store paint state on this image. No value is chosen at load.
             $(image).data('paintIntensity', null);
+            $(image).data('paintErasing', false);
             $(image).data('paintValues', {});
             $(image).data('paintUndo', []);
 
@@ -1308,7 +1330,7 @@
 
             // Outline the button for the active value
             function markActive(button) {
-                controls.children('button.imagemap-scale')
+                controls.children('button.imagemap-scale, button.imagemap-erase')
                     .attr('aria-pressed', 'false')
                     .css('outline', 'none');
 
@@ -1347,6 +1369,7 @@
                         'background-color': '#' + module.getPaintColor(intensity) + 'CC' // CC sets opacity to 80%
                     })
                     .on('click', function () {
+                        $(image).data('paintErasing', false);
                         $(image).data('paintIntensity', intensity);
                         markActive(this);
                         prompt.hide();
@@ -1361,15 +1384,48 @@
                     .appendTo(controls);
             }
 
+            // Give Undo and Erase the same neutral appearance.
+            const toolStyle = {
+                backgroundColor: 'transparent',
+                backgroundImage: 'none',
+                color: 'inherit',
+                fontWeight: 'normal',
+                fontSize: 'inherit',
+                border: '1px solid #999',
+                borderRadius: '3px',
+                padding: '2px 6px',
+                boxShadow: 'none',
+                outline: 'none'
+            };
+
             // Undo the most recent click or drag stroke, repeatedly
             const undoButton = $('<button/>', {
                 type: 'button',
                 text: 'Undo'
             })
+                .css(toolStyle)
                 .css('margin-left', '12px')
                 .prop('disabled', true)
                 .on('click', function () {
                     module.undoPaint(image, setting);
+                })
+                .appendTo(controls);
+
+            // Erasing uses the same brush and Undo history as drawing.
+            $('<button/>', {
+                type: 'button',
+                text: 'Erase',
+                'class': 'imagemap-erase',
+                'aria-pressed': 'false'
+            })
+                .css(toolStyle)
+                .css('margin-left', '6px')
+                .on('click', function () {
+                    const navigation = $(image).data('mapNavigation');
+                    if (navigation) navigation.setMode('paint');
+                    $(image).data('paintErasing', true);
+                    markActive(this);
+                    prompt.hide();
                 })
                 .appendTo(controls);
 
