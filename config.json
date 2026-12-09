@@ -457,6 +457,7 @@
             "hideInput": true,
             "draggable": true,
             "paintable": true,
+            "mobileNavigation": true,
             "map": "maps/pain_intensity_body_female_front.html"
         },
         "PAIN_INTENSITY_BODY_FEMALE_BACK": {
@@ -469,6 +470,7 @@
             "hideInput": true,
             "draggable": true,
             "paintable": true,
+            "mobileNavigation": true,
             "map": "maps/pain_intensity_body_female_back.html"
         },
         "PAIN_INTENSITY_BODY_MALE_FRONT": {
@@ -481,6 +483,7 @@
             "hideInput": true,
             "draggable": true,
             "paintable": true,
+            "mobileNavigation": true,
             "map": "maps/pain_intensity_body_male_front.html"
         },
         "PAIN_INTENSITY_BODY_MALE_BACK": {
@@ -493,6 +496,7 @@
             "hideInput": true,
             "draggable": true,
             "paintable": true,
+            "mobileNavigation": true,
             "map": "maps/pain_intensity_body_male_back.html"
         }
     }
