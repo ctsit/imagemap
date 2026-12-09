@@ -125,13 +125,20 @@ class ExternalModule extends AbstractExternalModule {
      * rendering the two-factor login page, before a session token exists; the
      * framework then throws "A token must be specified for ajax encryption."
      * There is no form to decorate on that page, so skip injection quietly.
+     *
+     * initializeJavascriptModuleObject() echoes its markup rather than
+     * returning it, so capture the output to let callers control placement and
+     * to discard any partial output if it throws.
      */
     private function initializeJsmoOrNull() {
+        ob_start();
         try {
-            return $this->initializeJavascriptModuleObject();
+            $returned = $this->initializeJavascriptModuleObject();
         } catch (\Exception $e) {
+            ob_end_clean();
             return null;
         }
+        return ob_get_clean() . $returned;
     }
 
     private function injectActionTagHelper() {
