@@ -102,6 +102,14 @@
             const label = $('td.labelrc:last', tr);
             //module.log('label');module.log($(label));
 
+            // Settings cover every @IMAGEMAP field in the instrument, but the
+            // field's row may be absent (e.g., on another survey page) or lack
+            // a td.labelrc cell. There is nowhere to draw the map, so skip it.
+            if (!label.length) {
+                module.log("No label cell for", setting.field);
+                return;
+            }
+
             // // Get Data (not always present - depends on rendering options)
             // const data = $('td.data', tr);
             // //module.log('data');module.log($(data));
@@ -207,6 +215,11 @@
                     return module.handleMapClick(imgTag.get(0), setting, data);
                 }
             });
+
+            if (!img.length) {
+                module.log("Image not found for", setting.field);
+                return;
+            }
 
             // Enable click-and-drag selection when requested (not on read-only views)
             if (setting.draggable && selectable) {
