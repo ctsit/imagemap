@@ -89,11 +89,15 @@ class ExternalModule extends AbstractExternalModule {
             return;
         }
 
+        if (($jsmo = $this->initializeJsmoOrNull()) === null) {
+            return;
+        }
+
         // Inject the javascript to the client
         $this->includeJs('js/imageMapster.js');
 
         // Inject the JSMO
-        echo $this->initializeJavascriptModuleObject();
+        echo $jsmo;
         $data = [
             "settings" => $settings,
             "enableConsoleLogs" => $this->getProjectSetting('enable-console-logs')
@@ -115,8 +119,26 @@ class ExternalModule extends AbstractExternalModule {
     }
 
 
+    /**
+     * Returns the JSMO initialization markup, or null when the framework cannot
+     * create it. REDCap can fire redcap_every_page_top on a DataEntry URL while
+     * rendering the two-factor login page, before a session token exists; the
+     * framework then throws "A token must be specified for ajax encryption."
+     * There is no form to decorate on that page, so skip injection quietly.
+     */
+    private function initializeJsmoOrNull() {
+        try {
+            return $this->initializeJavascriptModuleObject();
+        } catch (\Exception $e) {
+            return null;
+        }
+    }
+
     private function injectActionTagHelper() {
-        echo $this->initializeJavascriptModuleObject();
+        if (($jsmo = $this->initializeJsmoOrNull()) === null) {
+            return;
+        }
+        echo $jsmo;
         $data = [
             "helpUrl" => $this->getUrl('documentation.php'),
             "maps" => $this->getImageMapParams()
