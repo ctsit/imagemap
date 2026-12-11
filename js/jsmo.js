@@ -10,7 +10,7 @@
         start: function () {
             /*
              * Ensure idempotency: if this function has already run once (e.g., the
-             * form was re‑rendered after a language switch), first clean up any
+             * form was reâ€‘rendered after a language switch), first clean up any
              * existing ImageMapster bindings and DOM elements before redrawing.
              */
             if (module._initialized) {
@@ -38,17 +38,34 @@
         },
 
         // Cleanup function to remove imagemaps and bindings
+        // Remove maps and release their event handlers.
         cleanup: function () {
             $('.imagemap').each(function () {
                 const $img = $('img', this);
-                try { $img.mapster('unbind'); } catch (e) { /* already unbound */ }
+
+                $img.each(function () {
+                    const navigation = $(this).data('mapNavigation');
+
+                    if (navigation) {
+                        navigation.cleanup();
+                    }
+                });
+
+                try {
+                    $img.mapster('unbind');
+                } catch (error) {
+                    // The map may already have been unbound.
+                }
+
                 $(this).remove();
             });
-            // Remove document-level drag handlers added by setupDragging
-            $(document).off('.imagemapDrag');
-            if (module.data) { module.data.fields = {}; }
-        },
 
+            $(document).off('.imagemapDrag');
+
+            if (module.data) {
+                module.data.fields = {};
+            }
+        },
         // Startup function for online designer helper
         onlineDesignerStart: function () {
             module.log("Online Designer ImageMap Start");
@@ -197,12 +214,15 @@
             const img = $('#' + id, label).mapster({
                 fillColor: fillColor,
                 mapKey: 'data-key',
-                fillOpacity: 0.4,
+                fillOpacity: 0.8,
                 isSelectable: selectable,
                 singleSelect: singleSelect,
                 render_highlight: {
                     fillColor: '333333',
                     fillOpacity: 0.2
+                },
+                onConfigured: function () {
+                    module.setupMapNavigation(imgTag.get(0), setting);
                 },
                 onStateChange: function (data) {
                     // Update input when changed
@@ -222,7 +242,7 @@
             }
 
             // Enable click-and-drag selection when requested (not on read-only views)
-            if (setting.draggable && selectable) {
+            if (setting.draggable && selectable && setting.mobileNavigation !== true) {
                 module.setupDragging(img, setting);
             }
 
@@ -233,7 +253,8 @@
             }
 
             // On mobile devices where the viewport is fixed in redcap it may be necessary to resize width
-            if (isMobileDevice) {
+            // Navigation fits opted-in maps without rescaling their area coordinates.
+            if (isMobileDevice && setting.mobileNavigation !== true) {
                 $(img).attr('resize_check', 'true');
             }
 
@@ -374,6 +395,7 @@
 
         // True if a scale value is chosen; otherwise show the inline prompt
         requireIntensity: function (image) {
+            if ($(image).data('paintErasing')) return true;
             if (module.isValidIntensity($(image).data('paintIntensity'))) {
                 return true;
             }
@@ -381,7 +403,7 @@
             const prompt = $(image).data('paintPrompt');
 
             if (prompt) {
-                prompt.show();
+                prompt.text('Choose a number above before drawing.').show();
             }
 
             return false;
@@ -571,7 +593,9 @@
             const paintValues = $(image).data('paintValues');
             const isSelected = $(image).mapster('get', key);
 
-            if (isSelected && paintValues[key] === intensity) {
+            if ($(image).data('paintErasing')) {
+                module.paintAreas(image, {}, [key]);
+            } else if (isSelected && paintValues[key] === intensity) {
                 // Clicking a region with its own value erases it
                 $(image).mapster('set', false, key);
                 delete paintValues[key];
@@ -776,6 +800,304 @@
             };
         },
 
+        // Create a fitted map view without changing saved image coordinates.
+        setupMapNavigation: function (image, setting) {
+            const $image = $(image);
+            if (setting.mobileNavigation !== true || $image.data('mapNavigation')) return;
+
+            const container = $image.closest('.imagemap');
+            const surface = image.parentElement;
+            const width = surface.offsetWidth;
+            const height = surface.offsetHeight;
+            if (!width || !height) return;
+
+            const controls = $('<div/>').css({
+                display: 'flex',
+                flexWrap: 'wrap',
+                justifyContent: 'center',
+                alignItems: 'center',
+                gap: '6px',
+                marginBottom: '6px'
+            });
+            const instructions = $('<p/>', {'aria-live': 'polite'}).css({fontSize: '14px', margin: '6px 0', textAlign: 'center'});
+            const viewport = $('<div/>').css({position: 'relative', overflow: 'hidden', width: '100%', touchAction: 'none'});
+            const layer = $('<div/>').css({position: 'absolute', inset: 0, zIndex: 10, touchAction: 'none', userSelect: 'none'});
+            $(surface).before(controls, instructions, viewport);
+            viewport.append(surface, layer);
+            container.css({width: '100%', maxWidth: width + 'px', minWidth: 0, touchAction: 'auto'});
+            $(surface).css({position: 'absolute', left: 0, top: 0, margin: 0, transformOrigin: '0 0'});
+
+            const view = {mode: 'paint', zoom: 1, fit: 1, x: 0, y: 0};
+            const buttons = {};
+            const percentage = $('<span/>', {'aria-live': 'polite'}).css({alignSelf: 'center', fontSize: '13px'});
+            let stopTouch = function () {};
+
+            function draw() {
+                const scale = view.fit * view.zoom;
+                view.x = Math.max(Math.min(0, viewport.width() - width * scale), Math.min(0, view.x));
+                view.y = Math.max(Math.min(0, viewport.height() - height * scale), Math.min(0, view.y));
+                surface.style.transform = `translate(${view.x}px, ${view.y}px) scale(${scale})`;
+                percentage.text(Math.round(view.zoom * 100) + '%');
+                buttons['Zoom out'].prop('disabled', view.zoom <= 1);
+                buttons['Zoom in'].prop('disabled', view.zoom >= 4);
+            }
+
+            function zoomTo(value, point) {
+                const next = Math.max(1, Math.min(4, value));
+                const ratio = next / view.zoom;
+                view.x = point.x - (point.x - view.x) * ratio;
+                view.y = point.y - (point.y - view.y) * ratio;
+                view.zoom = next;
+                draw();
+            }
+
+            function setMode(mode) {
+                stopTouch();
+                view.mode = mode;
+                const prompt = $image.data('paintPrompt');
+                if (prompt) prompt.hide();
+                ['Move', 'Paint'].forEach(function (name) {
+                    if (!buttons[name]) return;
+                    const selected = name.toLowerCase() === mode;
+                    buttons[name].attr('aria-pressed', String(selected)).css({
+                        background: selected ? '#24557a' : '#fff',
+                        color: selected ? '#fff' : '#222',
+                        border: selected ? '2px solid #163b57' : '1px solid #777'
+                    });
+                });
+                if (!touchControls.matches) {
+                    instructions.text(setting.selectable
+                        ? 'Choose a number above, then click or drag inside the body to draw. Drag from blank space outside the body to move. Use Zoom in or Zoom out to change the view.'
+                        : 'Drag anywhere to move the map. Use Zoom in or Zoom out to change the view.');
+                } else {
+                    instructions.text(mode === 'move'
+                        ? 'Move selected. Drag to move the map or scroll the page. Select Paint to draw.'
+                        : 'Paint selected. Choose a number above, then tap or drag inside the body. Select Move or drag outside the body to reposition the map.');
+                }
+            }
+
+            function button(name, action) {
+                buttons[name] = $('<button/>', {type: 'button', text: name}).css({
+                    minHeight: '44px', padding: '4px 8px', fontSize: '14px', lineHeight: '1.2', borderRadius: '4px'
+                }).on('click', action).appendTo(controls);
+            }
+            // Mode buttons are needed for touch navigation, not desktop mouse use.
+            const touchControls = window.matchMedia('(pointer: coarse) and (hover: none)');
+            button('Move', function () { setMode('move'); });
+            if (setting.selectable) button('Paint', function () { setMode('paint'); });
+
+            function updateModeControls() {
+                // Detach desktop mode buttons so page CSS cannot reveal them.
+                instructions.detach();
+                buttons.Move.detach();
+                if (buttons.Paint) buttons.Paint.detach();
+                if (touchControls.matches) {
+                    controls.after(instructions);
+                    controls.prepend(buttons.Move);
+                    if (buttons.Paint) buttons.Move.after(buttons.Paint);
+                }
+                setMode(setting.selectable ? 'paint' : 'move');
+            }
+
+            touchControls.addEventListener('change', updateModeControls);
+            button('Zoom out', function () { stopTouch(); zoomTo(view.zoom / 1.5, {x: viewport.width() / 2, y: viewport.height() / 2}); });
+            button('Zoom in', function () { stopTouch(); zoomTo(view.zoom * 1.5, {x: viewport.width() / 2, y: viewport.height() / 2}); });
+            controls.append(percentage);
+
+            function fit() {
+                const available = viewport.width();
+                if (!available) return;
+                view.fit = Math.min(1, available / width);
+                viewport.height(height * view.fit);
+                draw();
+            }
+
+            // Parse the original map definition rather than resized HTML areas.
+            const map = document.createElement('map');
+            map.innerHTML = setting.areas;
+            const regions = Array.from(map.querySelectorAll('area[data-key]')).filter(function (area) {
+                return (area.getAttribute('shape') || 'rect').toLowerCase() === 'rect';
+            }).map(function (area) { return {key: area.dataset.key, coords: area.coords.split(',').map(Number)}; });
+            const keys = new Set(regions.map(region => region.key));
+            const hitTester = {
+                has: key => keys.has(key),
+                keyAt: function (event) {
+                    const rect = image.getBoundingClientRect();
+                    if (!rect.width || !rect.height) return null;
+                    const x = (event.clientX - rect.left) * image.naturalWidth / rect.width;
+                    const y = (event.clientY - rect.top) * image.naturalHeight / rect.height;
+                    const region = regions.find(function (region) {
+                        const c = region.coords;
+                        return c.length === 4 && x >= c[0] && x < c[2] && y >= c[1] && y < c[3];
+                    });
+                    return region ? region.key : null;
+                }
+            };
+            stopTouch = module.setupMapTouch(image, setting, layer.get(0), hitTester, view, draw, zoomTo);
+            const observer = window.ResizeObserver ? new ResizeObserver(fit) : null;
+            if (observer) observer.observe(viewport.get(0));
+            window.addEventListener('resize', fit);
+            $image.data('mapNavigation', {setMode: setMode, cleanup: function () {
+                stopTouch(true);
+                if (observer) observer.disconnect();
+                window.removeEventListener('resize', fit);
+                touchControls.removeEventListener('change', updateModeControls);
+                $image.removeData('mapNavigation');
+                $image.removeData('mapNavigationMode');
+            }});
+            updateModeControls();
+            fit();
+        },
+
+        // Own pointer gestures on the overlay and delegate painting separately.
+        setupMapTouch: function (image, setting, layer, hitTester, view, draw, zoomTo) {
+            const pointers = new Map();
+            const paint = module.createMapPaintStroke(image, setting, hitTester);
+            let gesture = null;
+            function point(event) { return {clientX: event.clientX, clientY: event.clientY}; }
+            function geometry() {
+                const values = Array.from(pointers.values());
+                const a = values[0], b = values[1] || a;
+                const rect = layer.getBoundingClientRect();
+                return {x: (a.clientX + b.clientX) / 2 - rect.left,
+                    y: (a.clientY + b.clientY) / 2 - rect.top,
+                    distance: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY)};
+            }
+            // Keep reminders separate from navigation and paint storage.
+            function showMoveReminder() {
+                const prompt = $(image).data('paintPrompt');
+                if (!prompt || !setting.selectable) return;
+                const chosen = module.isValidIntensity($(image).data('paintIntensity'));
+                prompt.text(chosen
+                    ? 'Select Paint to draw again.'
+                    : 'Choose a number above to draw. Selecting a number turns on Paint mode.').show();
+            }
+            function block(event) { if (event.cancelable) event.preventDefault(); event.stopPropagation(); }
+            function down(event) {
+                if (event.pointerType === 'mouse' && event.button !== 0) return;
+                block(event);
+                const key = hitTester.keyAt(event);
+                pointers.set(event.pointerId, {...point(event), outside: !key});
+                layer.setPointerCapture(event.pointerId);
+                if (pointers.size > 1) {
+                    paint.finish(false);
+                    const allowed = view.mode === 'move' || Array.from(pointers.values()).every(p => p.outside);
+                    gesture = {mode: allowed ? 'navigate' : 'blocked', previous: geometry()};
+                } else {
+                    const painting = view.mode === 'paint' && key && setting.selectable;
+                    gesture = {mode: painting ? 'paint' : 'navigate', previous: geometry(),
+                        start: point(event), moved: false, bodyTap: !!key && view.mode === 'move'};
+                    if (painting) paint.start(key);
+                }
+            }
+            function move(event) {
+                if (!pointers.has(event.pointerId)) return;
+                block(event);
+                Object.assign(pointers.get(event.pointerId), point(event));
+                if (gesture.start && Math.hypot(event.clientX - gesture.start.clientX,
+                    event.clientY - gesture.start.clientY) > 6) gesture.moved = true;
+                if (gesture.mode === 'paint') { paint.move(hitTester.keyAt(event)); return; }
+                if (gesture.mode !== 'navigate') return;
+                const current = geometry(), previous = gesture.previous;
+                if (pointers.size === 2 && previous.distance > 0) {
+                    zoomTo(view.zoom * current.distance / previous.distance, previous);
+                }
+                const deltaY = current.y - previous.y;
+                const oldY = view.y;
+                view.x += current.x - previous.x;
+                view.y += deltaY;
+                draw();
+
+                // Pass unused vertical movement to the page at the map edges.
+                // Keep two-finger navigation confined to the map.
+                const unusedY = deltaY - (view.y - oldY);
+                if (pointers.size === 1 && event.pointerType === 'touch' &&
+                    Math.abs(unusedY) > 0.5) {
+                    window.scrollBy({top: -unusedY, left: 0, behavior: 'instant'});
+                }
+
+                // Page scrolling changes the overlay position on the screen.
+                gesture.previous = geometry();
+            }
+            function end(event) {
+                if (!pointers.has(event.pointerId)) return;
+                block(event);
+                if (gesture.mode === 'paint') paint.finish(event.type === 'pointerup');
+                if (event.type === 'pointerup' && pointers.size === 1 && gesture.bodyTap &&
+                    !gesture.moved && Math.hypot(event.clientX - gesture.start.clientX,
+                    event.clientY - gesture.start.clientY) <= 6) showMoveReminder();
+                pointers.delete(event.pointerId);
+                if (pointers.size) {
+                    // Never resume painting with the finger remaining after a pinch.
+                    gesture = {mode: gesture.mode === 'blocked' ? 'blocked' : 'navigate', previous: geometry()};
+                } else gesture = null;
+            }
+            // Keep the missing-number reminder available for desktop clicks too.
+            function click(event) {
+                block(event);
+                if (setting.selectable && hitTester.keyAt(event) &&
+                    !$(image).data('paintErasing') &&
+                    !module.isValidIntensity($(image).data('paintIntensity'))) {
+                    module.requireIntensity(image);
+                }
+            }
+            const handlers = {pointerdown: down, pointermove: move, pointerup: end, pointercancel: end, lostpointercapture: end, click: click};
+            Object.entries(handlers).forEach(([name, handler]) => layer.addEventListener(name, handler, {passive: false}));
+            return function (destroy) {
+                paint.finish(false);
+                pointers.forEach(function (_, id) { if (layer.hasPointerCapture(id)) layer.releasePointerCapture(id); });
+                pointers.clear();
+                gesture = null;
+                if (destroy) Object.entries(handlers).forEach(([name, handler]) => layer.removeEventListener(name, handler));
+            };
+        },
+
+        // Preserve single-cell taps, the existing drag brush, and stroke Undo.
+        createMapPaintStroke: function (image, setting, hitTester) {
+            let start = null, last = null, snapshot = null, painted = false;
+            function brush(key) {
+                const values = {};
+                const cells = module.getPaintKeys(key, hitTester);
+                if ($(image).data('paintErasing')) {
+                    module.paintAreas(image, {}, cells);
+                } else {
+                    cells.forEach(function (cell) { values[cell] = $(image).data('paintIntensity'); });
+                    module.paintAreas(image, values);
+                }
+                painted = true;
+            }
+            return {
+                start: function (key) {
+                    start = module.requireIntensity(image) ? key : null;
+                    last = null;
+                    painted = false;
+                    snapshot = start ? module.beginPaintOp(image) : null;
+                },
+                move: function (key) {
+                    if (!start || !key || key === last) return;
+                    if (!painted) {
+                        if (key === start) return;
+                        const anchor = module.getBrushAnchor(start, key);
+                        if (anchor) { brush(anchor); last = key; return; }
+                        brush(start);
+                    }
+                    brush(key);
+                    last = key;
+                },
+                finish: function (allowTap) {
+                    if (painted) {
+                        module.updatePaintAreaList(image, setting);
+                        module.commitPaintOp(image, snapshot);
+                    } else if (start && allowTap) {
+                        $(image).data('suppressClick', false);
+                        module.handleMapClick(image, setting, {key: start});
+                    }
+                    start = last = snapshot = null;
+                    painted = false;
+                }
+            };
+        },
+
         // Allow selecting map regions by clicking and dragging
         setupDragging: function (img, setting) {
             const image = $(img).get(0);
@@ -794,11 +1116,15 @@
 
                 const values = {};
 
-                module.getPaintKeys(anchorKey, hitTester).forEach(function (paintKey) {
-                    values[paintKey] = intensity;
-                });
-
-                module.paintAreas(image, values);
+                const cells = module.getPaintKeys(anchorKey, hitTester);
+                if ($(image).data('paintErasing')) {
+                    module.paintAreas(image, {}, cells);
+                } else {
+                    cells.forEach(function (paintKey) {
+                        values[paintKey] = intensity;
+                    });
+                    module.paintAreas(image, values);
+                }
 
                 painted = true;
             }
@@ -838,10 +1164,11 @@
             // Listen on the container because Mapster sits over the image
             const dragTarget = $(image).closest('.imagemap');
 
-            // Without this, touch browsers turn a drag into a scroll and
-            // send pointercancel. The page cannot be scrolled by swiping on
-            // the map itself.
-            dragTarget.css('touch-action', 'none');
+            // Opted-in maps manage touch behavior on their own viewing window.
+            dragTarget.css(
+                'touch-action',
+                setting.mobileNavigation === true ? 'auto' : 'none'
+            );
 
             // Arm the drag but leave plain clicks to ImageMapster
             dragTarget.on(
@@ -990,6 +1317,7 @@
 
             // Store paint state on this image. No value is chosen at load.
             $(image).data('paintIntensity', null);
+            $(image).data('paintErasing', false);
             $(image).data('paintValues', {});
             $(image).data('paintUndo', []);
 
@@ -1002,7 +1330,7 @@
 
             // Outline the button for the active value
             function markActive(button) {
-                controls.children('button.imagemap-scale')
+                controls.children('button.imagemap-scale, button.imagemap-erase')
                     .attr('aria-pressed', 'false')
                     .css('outline', 'none');
 
@@ -1017,7 +1345,7 @@
             // Shown when the user tries to paint before choosing a value
             const prompt = $('<div/>', {
                 role: 'alert',
-                text: 'Choose a value on the scale before painting.'
+                text: 'Choose a number above before drawing.'
             })
                 .css({
                     'color': '#c00',
@@ -1038,25 +1366,66 @@
                 })
                     .css({
                         'margin-right': '4px',
-                        'background-color': '#' + module.getPaintColor(intensity)
+                        'background-color': '#' + module.getPaintColor(intensity) + 'CC' // CC sets opacity to 80%
                     })
                     .on('click', function () {
+                        $(image).data('paintErasing', false);
                         $(image).data('paintIntensity', intensity);
                         markActive(this);
                         prompt.hide();
+
+                        // Selecting a number activates Paint mode on this map.
+                        const navigation = $(image).data('mapNavigation');
+
+                        if (navigation) {
+                            navigation.setMode('paint');
+                        }
                     })
                     .appendTo(controls);
             }
+
+            // Give Undo and Erase the same neutral appearance.
+            const toolStyle = {
+                backgroundColor: 'transparent',
+                backgroundImage: 'none',
+                color: 'inherit',
+                fontWeight: 'normal',
+                fontSize: 'inherit',
+                border: '1px solid #999',
+                borderRadius: '3px',
+                padding: '2px 6px',
+                boxShadow: 'none',
+                outline: 'none'
+            };
 
             // Undo the most recent click or drag stroke, repeatedly
             const undoButton = $('<button/>', {
                 type: 'button',
                 text: 'Undo'
             })
+                .css(toolStyle)
                 .css('margin-left', '12px')
                 .prop('disabled', true)
                 .on('click', function () {
                     module.undoPaint(image, setting);
+                })
+                .appendTo(controls);
+
+            // Erasing uses the same brush and Undo history as drawing.
+            $('<button/>', {
+                type: 'button',
+                text: 'Erase',
+                'class': 'imagemap-erase',
+                'aria-pressed': 'false'
+            })
+                .css(toolStyle)
+                .css('margin-left', '6px')
+                .on('click', function () {
+                    const navigation = $(image).data('mapNavigation');
+                    if (navigation) navigation.setMode('paint');
+                    $(image).data('paintErasing', true);
+                    markActive(this);
+                    prompt.hide();
                 })
                 .appendTo(controls);
 
